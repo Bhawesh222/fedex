@@ -1,0 +1,346 @@
+# Professional-grade text processing for aviation maintenance records
+# EXACT SAS PARITY with complete source file references
+
+import re
+import pandas as pd
+from typing import Dict, List, Set
+import logging
+
+class MD11TextProcessor:
+    """
+    Processes aircraft maintenance text records from MD-11 fleet
+    Replaces SAS text processing logic with Python equivalent
+    
+    COMPLETE SAS PARITY with source file traceability:
+    - MD11_LB_ATA_SCORE_TRAINING.sas (ATA classification)
+    - MD11_LB_MLFN_SCORE_TRAINING.sas (MLFN classification)  
+    - MD11_LB_FIX_SCORE_TRAINING.sas (FIX classification)
+    """
+    
+    def __init__(self, reference_data_path: str = None):
+        """Initialize with aviation reference data"""
+        if reference_data_path:
+            self.synonyms = self._load_synonyms(reference_data_path)
+            self.stop_words = self._load_stop_words(reference_data_path)
+            self.multi_terms = self._load_multi_terms(reference_data_path)
+        else:
+            # Initialize empty if no path provided (for Databricks use)
+            self.synonyms = {}
+            self.stop_words = set()
+            self.multi_terms = set()
+        
+        # Compile aviation-specific regex patterns
+        self._compile_aviation_patterns()
+        
+    def _load_synonyms(self, path: str) -> Dict[str, str]:
+        """Load aviation synonym mappings from CSV"""
+        df = pd.read_csv(f"{path}/SYN_MD11.csv")
+        df.columns = df.columns.str.strip()
+        return dict(zip(df['term'].str.lower(), df['parent'].str.lower()))
+    
+    def _load_stop_words(self, path: str) -> Set[str]:
+        """Load aviation stop words from CSV"""
+        df = pd.read_csv(f"{path}/STOP_MD11.csv")
+        df.columns = df.columns.str.strip()
+        return set(df['term'].str.lower())
+    
+    def _load_multi_terms(self, path: str) -> Set[str]:
+        """Load aviation multi-term phrases from CSV"""
+        df = pd.read_csv(f"{path}/MULTI_MD11.csv")
+        df.columns = df.columns.str.strip()
+        return set(df['multiterm'].str.lower())
+    
+    def _compile_aviation_patterns(self):
+        """
+        Compile aviation-specific regex patterns with complete SAS source references
+        """
+        
+        # ========================================================================
+        # COMMON PATTERNS (Used in ALL 3 Logbook scripts)
+        # ========================================================================
+        
+        # SAS Source Files: 
+        #   - MD11_LB_ATA_SCORE_TRAINING.sas (line ~40)
+        #   - MD11_LB_MLFN_SCORE_TRAINING.sas (line ~35)  
+        #   - MD11_LB_FIX_SCORE_TRAINING.sas (line ~35)
+        # SAS Code: pattern_1 = prxparse("s/(\b\D)\/(\D\b)/$1_$2/");
+        # SAS Apply: new_txt = prxchange(pattern_1, -1, text_var);
+        # Purpose: Replace "/" with "_" between non-digits (A/B → A_B)
+        self.pattern_1 = re.compile(r'(\b\D)/(\D\b)')
+        
+        # SAS Source Files: 
+        #   - MD11_LB_ATA_SCORE_TRAINING.sas (line ~41)
+        #   - MD11_LB_MLFN_SCORE_TRAINING.sas (line ~36)  
+        #   - MD11_LB_FIX_SCORE_TRAINING.sas (line ~36)
+        # SAS Code: pattern_2 = prxparse("s/(\b\D\^\D)\/(\D\b)/$1_$2/");
+        # SAS Apply: new_txt = prxchange(pattern_2, -1, new_txt);
+        # Purpose: Handle special slash cases with ^ character
+        self.pattern_2 = re.compile(r'(\b\D\^\D)/(\D\b)')
+        
+        # SAS Source Files: 
+        #   - MD11_LB_ATA_SCORE_TRAINING.sas (line ~43)
+        #   - MD11_LB_MLFN_SCORE_TRAINING.sas (line ~38)  
+        #   - MD11_LB_FIX_SCORE_TRAINING.sas (line ~38)
+        # SAS Code: pattern_3 = prxparse("s/\b(PANEL(S)*|PNL)(\s)*(#)* ((\d{3})(\s)*(\D{2}))/PANEL#$5$7/");
+        # SAS Apply: new_txt = prxchange(pattern_3, -1, new_txt);
+        # Purpose: "PANEL 123 AB" → "PANEL#123AB"
+        self.pattern_3 = re.compile(r'\b(PANEL(S)*|PNL)(\s)*(#)* ((\d{3})(\s)*(\D{2}))', re.IGNORECASE)
+        
+        # SAS Source Files: 
+        #   - MD11_LB_ATA_SCORE_TRAINING.sas (line ~45)
+        #   - MD11_LB_MLFN_SCORE_TRAINING.sas (line ~40)  
+        #   - MD11_LB_FIX_SCORE_TRAINING.sas (line ~40)
+        # SAS Code: pattern_4 = prxparse("s/\b(E(\.)*A(\.)*)(\s)*(#)*(\s)*(\d-\d{4}\-\w*)/EA#$7/");
+        # SAS Apply: new_txt = prxchange(pattern_4, -1, new_txt);
+        # Purpose: "E.A. 1-2345-ABC" → "EA#1-2345-ABC"
+        self.pattern_4 = re.compile(r'\b(E(\.)*A(\.)*)(\s)*(#)*(\s)*(\d-\d{4}\-\w*)', re.IGNORECASE)
+        
+        # SAS Source Files: 
+        #   - MD11_LB_ATA_SCORE_TRAINING.sas (line ~46)
+        #   - MD11_LB_MLFN_SCORE_TRAINING.sas (line ~41)  
+        #   - MD11_LB_FIX_SCORE_TRAINING.sas (line ~41)
+        # SAS Code: pattern_5 = prxparse("s/\b(E(\.)*O(\.)*)(\s)*(#)*(\s)*(\d-\d{4}\-\w*)/EO#$7/");
+        # SAS Apply: new_txt = prxchange(pattern_5, -1, new_txt);
+        # Purpose: "E.O. 1-2345-ABC" → "EO#1-2345-ABC"
+        self.pattern_5 = re.compile(r'\b(E(\.)*O(\.)*)(\s)*(#)*(\s)*(\d-\d{4}\-\w*)', re.IGNORECASE)
+        
+        # SAS Source Files: 
+        #   - MD11_LB_ATA_SCORE_TRAINING.sas (line ~48)
+        #   - MD11_LB_MLFN_SCORE_TRAINING.sas (line ~43)  
+        #   - MD11_LB_FIX_SCORE_TRAINING.sas (line ~43)
+        # SAS Code: pattern_6 = prxparse("s/\b(RE)(\s)*(\-)(\s)*(\w+)/RE$5/");
+        # SAS Apply: new_txt = prxchange(pattern_6, -1, new_txt);
+        # Purpose: "RE-123" → "RE123"
+        self.pattern_6 = re.compile(r'\b(RE)(\s)*(\-)(\s)*(\w+)', re.IGNORECASE)
+        
+        # ========================================================================
+        # CLASSIFICATION-SPECIFIC PATTERNS (Different for each model)
+        # ========================================================================
+        
+        # ATA-SPECIFIC PATTERN
+        # SAS Source File: MD11_LB_ATA_SCORE_TRAINING.sas (line ~49)
+        # SAS Code: pattern_7 = prxparse("s/(\sEMP(\s)*-)/EMPENNAGE /");
+        # SAS Apply: new_txt = prxchange(pattern_7, -1, new_txt);
+        # Purpose: " EMP-" → "EMPENNAGE "
+        self.pattern_7_ata = re.compile(r'(\sEMP(\s)*-)', re.IGNORECASE)
+        
+        # MLFN-SPECIFIC PATTERN  
+        # SAS Source File: MD11_LB_MLFN_SCORE_TRAINING.sas (line ~45)
+        # SAS Code: pattern_7 = prxparse("s/(OK FOR (SVC|SERVICE))//");
+        # SAS Apply: new_txt = prxchange(pattern_7, -1, new_txt);
+        # Purpose: Remove "OK FOR SERVICE" completely
+        self.pattern_7_mlfn = re.compile(r'(OK FOR (SVC|SERVICE))', re.IGNORECASE)
+        
+        # FIX-SPECIFIC PATTERNS
+        # SAS Source File: MD11_LB_FIX_SCORE_TRAINING.sas (line ~45)
+        # SAS Code: pattern_7 = prxparse("s/(OK)(\s*)FOR(\s)*(SVC|SERVICE|SRVC|FLIGHT|(CONTINUED(\s)*SERVICE)|(CONTINUED(\s)*FLIGHT)|(CONT(\.)(\s)*SERVICE)|(REVENUE(\s)*FLIGHT)|(REVENUE(\s)*SERVICE))/ AIRWORTHY /");
+        # SAS Apply: new_txt = prxchange(pattern_7, -1, new_txt);
+        # Purpose: "OK FOR SERVICE" variants → " AIRWORTHY "
+        self.pattern_7_fix = re.compile(r'(OK)(\s*)FOR(\s)*(SVC|SERVICE|SRVC|FLIGHT|(CONTINUED(\s)*SERVICE)|(CONTINUED(\s)*FLIGHT)|(CONT(\.)(\s)*SERVICE)|(REVENUE(\s)*FLIGHT)|(REVENUE(\s)*SERVICE))', re.IGNORECASE)
+        
+        # SAS Source File: MD11_LB_FIX_SCORE_TRAINING.sas (line ~46)
+        # SAS Code: pattern_8 = prxparse("s/(OK)(\s*)TO(\s)*(CONTINUE(\.)*)((\s)*SERVICE)*((\s)*IN(\s)*REVENUE(\s)*SERVICE)* / AIRWORTHY /");
+        # SAS Apply: new_txt = prxchange(pattern_8, -1, new_txt);
+        # Purpose: "OK TO CONTINUE" variants → " AIRWORTHY "
+        self.pattern_8_fix = re.compile(r'(OK)(\s*)TO(\s)*(CONTINUE(\.)*)((\s)*SERVICE)*((\s)*IN(\s)*REVENUE(\s)*SERVICE)*', re.IGNORECASE)
+    
+    def apply_aviation_patterns(self, text: str, classification_type: str = "ATA") -> str:
+        """
+        Apply aviation-specific text standardization patterns
+        
+        EXACT SAS PARITY: Replicates the exact SAS processing sequence by classification type
+        
+        Args:
+            text: Input maintenance text
+            classification_type: "ATA", "MLFN", or "FIX" 
+            
+        SAS Code Equivalent (common for all):
+        text_var = upcase(text_var);
+        new_txt = prxchange(pattern_1, -1, text_var);
+        new_txt = prxchange(pattern_2, -1, new_txt);
+        new_txt = prxchange(pattern_3, -1, new_txt);
+        new_txt = prxchange(pattern_4, -1, new_txt);
+        new_txt = prxchange(pattern_5, -1, new_txt);
+        new_txt = prxchange(pattern_6, -1, new_txt);
+        [classification-specific pattern_7 and pattern_8]
+        text_var = new_txt;
+        """
+        if not text or pd.isna(text):
+            return ""
+            
+        # SAS: text_var = upcase(text_var);
+        new_txt = text.upper()
+        
+        # Apply common patterns in exact SAS sequence (patterns 1-6)
+        # SAS: new_txt = prxchange(pattern_1, -1, text_var);
+        new_txt = self.pattern_1.sub(r'\1_\2', new_txt)
+        
+        # SAS: new_txt = prxchange(pattern_2, -1, new_txt);
+        new_txt = self.pattern_2.sub(r'\1_\2', new_txt)
+        
+        # SAS: new_txt = prxchange(pattern_3, -1, new_txt);
+        new_txt = self.pattern_3.sub(r'PANEL#\5\7', new_txt)
+        
+        # SAS: new_txt = prxchange(pattern_4, -1, new_txt);
+        new_txt = self.pattern_4.sub(r'EA#\7', new_txt)
+        
+        # SAS: new_txt = prxchange(pattern_5, -1, new_txt);
+        new_txt = self.pattern_5.sub(r'EO#\7', new_txt)
+        
+        # SAS: new_txt = prxchange(pattern_6, -1, new_txt);
+        new_txt = self.pattern_6.sub(r'RE\5', new_txt)
+        
+        # Apply classification-specific patterns
+        if classification_type.upper() == "ATA":
+            # SAS Source: MD11_LB_ATA_SCORE_TRAINING.sas
+            # SAS: new_txt = prxchange(pattern_7, -1, new_txt);
+            new_txt = self.pattern_7_ata.sub('EMPENNAGE ', new_txt)
+            
+        elif classification_type.upper() == "MLFN":
+            # SAS Source: MD11_LB_MLFN_SCORE_TRAINING.sas
+            # SAS: new_txt = prxchange(pattern_7, -1, new_txt);
+            new_txt = self.pattern_7_mlfn.sub('', new_txt)
+            
+        elif classification_type.upper() == "FIX":
+            # SAS Source: MD11_LB_FIX_SCORE_TRAINING.sas
+            # SAS: new_txt = prxchange(pattern_7, -1, new_txt);
+            new_txt = self.pattern_7_fix.sub(' AIRWORTHY ', new_txt)
+            # SAS: new_txt = prxchange(pattern_8, -1, new_txt);
+            new_txt = self.pattern_8_fix.sub(' AIRWORTHY ', new_txt)
+        
+        new_txt = re.sub(r'HOUR\(S\), (\d+)', r'HOUR(S),  \1', new_txt)
+        new_txt = new_txt.replace('\n', '\r\n')
+
+        return new_txt.rstrip()
+    
+    def load_reference_data_from_dataframes(self, syn_df, stop_df, multi_df):
+        """Load reference data from Spark DataFrames (for Databricks use)"""
+        # Convert Spark DataFrames to pandas for processing
+        syn_pandas = syn_df.toPandas()
+        stop_pandas = stop_df.toPandas()
+        multi_pandas = multi_df.toPandas()
+        
+        # Create lookup dictionaries
+        self.synonyms = dict(zip(syn_pandas['term'].str.lower(), syn_pandas['parent'].str.lower()))
+        self.stop_words = set(stop_pandas['term'].str.lower())
+        self.multi_terms = set(multi_pandas['multiterm'].str.lower())
+        
+    def apply_synonyms(self, text: str) -> str:
+        """Apply aviation synonym standardization while preserving uppercase case"""
+        if not text:
+            return ""
+            
+        words = text.split()  # Keep original case
+        standardized_words = []
+        
+        for word in words:
+            # Remove punctuation for lookup (lowercase for comparison only)
+            clean_word = re.sub(r'[^\w]', '', word.lower())
+            if clean_word in self.synonyms:
+                # Apply synonym but preserve uppercase case
+                standardized_words.append(self.synonyms[clean_word].upper())
+            else:
+                # Keep original word and case
+                standardized_words.append(word)
+                
+        return ' '.join(standardized_words)
+
+    
+    def remove_stop_words(self, text: str) -> str:
+        """Remove aviation-specific stop words while preserving case"""
+        if not text:
+            return ""
+            
+        words = text.split()  # Keep original case
+        filtered_words = [word for word in words if word.lower() not in self.stop_words]
+        return ' '.join(filtered_words)
+
+    
+    def process_multi_terms(self, text: str) -> str:
+        """Handle aviation multi-term phrases as single tokens while preserving uppercase case"""
+        if not text:
+            return ""
+            
+        result_text = text  # Keep original case
+        for multi_term in self.multi_terms:
+            # Case-insensitive replacement but preserve uppercase output
+            pattern = re.compile(re.escape(multi_term), re.IGNORECASE)
+            replacement = multi_term.replace(' ', '_').upper()  # Ensure uppercase
+            result_text = pattern.sub(replacement, result_text)
+            
+        return result_text
+        return text_lower
+    
+    def process_maintenance_text(self, text: str, classification_type: str = "ATA") -> str:
+        """
+        Complete processing pipeline for maintenance text
+        Optimized for MD-11 aircraft maintenance records
+        
+        Processing order matches SAS PROC TEXTMINE parameter sequence:
+        1. stop= (remove stop words)
+        2. synonym= (apply synonyms) 
+        3. multiterm= (handle multi-terms)
+        """
+        try:
+            # Step 1: Apply aviation-specific patterns (exact SAS parity)
+            processed = self.apply_aviation_patterns(text, classification_type)
+            
+            # Step 2: Remove aviation stop words (matches SAS: stop=)
+            processed = self.remove_stop_words(processed)
+            
+            # Step 3: Apply aviation synonyms (matches SAS: synonym=)
+            processed = self.apply_synonyms(processed)
+            
+            # Step 4: Handle multi-terms (matches SAS: multiterm=)
+            processed = self.process_multi_terms(processed)
+            
+            # Step 5: Final cleanup
+            return ' '.join(processed.split())
+            
+        except Exception as e:
+            logging.error(f"Error processing maintenance text: {text[:100]}... Error: {str(e)}")
+            return ""
+
+    
+    def process_dataframe(self, df: pd.DataFrame, text_column: str, classification_type: str = "ATA") -> pd.DataFrame:
+        """Process entire dataframe of maintenance records"""
+        df = df.copy()
+        df[f"{text_column}_processed"] = df[text_column].apply(
+            lambda x: self.process_maintenance_text(x, classification_type)
+        )
+        return df
+
+
+def create_md11_text_processor(data_path: str = None) -> MD11TextProcessor:
+    """
+    Factory function to create MD11 text processor
+    """
+    return MD11TextProcessor(reference_data_path=data_path)
+
+
+# Example usage and testing
+if __name__ == "__main__":
+    # Test the processor with aviation maintenance text for all classifications
+    processor = create_md11_text_processor()
+    
+    test_texts = [
+        "PANEL 123 AB requires replacement due to corrosion",
+        "E.A. 1-2345-ABC authorization for landing gear inspection", 
+        "Hydraulic system / pressure check needed",
+        "Replace damaged PANEL#456CD on aircraft wing",
+        "EMP- section needs RE-123 work",
+        "Aircraft is OK FOR SERVICE after inspection",
+        "System OK TO CONTINUE REVENUE FLIGHT"
+    ]
+    
+    print("MD-11 Logbook Text Processing Test (Complete SAS Parity):")
+    print("=" * 65)
+    
+    for classification in ["ATA", "MLFN", "FIX"]:
+        print(f"\n{classification} Classification Patterns:")
+        print("-" * 35)
+        for i, text in enumerate(test_texts, 1):
+            processed = processor.apply_aviation_patterns(text, classification)
+            print(f"{i}. Original: {text}")
+            print(f"   {classification}: {processed}")
+            print()
